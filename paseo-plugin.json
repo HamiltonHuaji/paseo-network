@@ -1,0 +1,6 @@
+{
+  "id": "paseo-dashboard",
+  "name": "Resource Dashboard",
+  "description": "View resource snapshots published by agents and collectors on your Paseo hosts.",
+  "requirements": { "paseo": ">=0.18.0" }
+}
