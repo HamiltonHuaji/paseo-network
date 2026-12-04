@@ -1,7 +1,7 @@
 {
   "id": "paseo-network",
   "name": "Paseo Network",
-  "description": "探索 Paseo daemon 之间的协作，包括彼此无法直连的主机。",
+  "description": "通过 Paseo 客户端在多台 daemon 之间读取文件、传递凭证和同步共享内容。",
   "requirements": {
     "paseo": ">=0.18.0"
   }
