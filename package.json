@@ -1,5 +1,5 @@
 {
-  "name": "paseo-dashboard",
+  "name": "paseo-network",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,14 +10,8 @@
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.18.1",
-    "@tanstack/react-query": "^5.0.0",
-    "@types/node": "^22.0.0",
-    "@types/react": "^19.0.0",
     "oxfmt": "^0.48.0",
     "oxlint": "^1.50.0",
-    "react": "19.2.3",
-    "react-native": "0.86.3",
-    "typescript": "^5.9.0",
-    "zod": "^4.0.0"
+    "typescript": "^5.9.0"
   }
 }
