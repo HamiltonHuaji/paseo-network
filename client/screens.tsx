@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import {
-  useHosts,
-  useSettings,
-  type PluginScreenProps,
-  type PluginClientContext,
-} from "@getpaseo/plugin/client";
+import { useHosts, useSettings, type PluginScreenProps } from "@getpaseo/plugin/client";
 import {
   SettingsAction,
   SettingsCard,
@@ -13,10 +8,10 @@ import {
   SettingsSection,
   SettingsInput,
 } from "@getpaseo/plugin/client/ui";
-import { decide, ownerOf, preferences, type Permit } from "../shared/network";
-import type { Bridge, HostRpc } from "./bridge";
+import { ownerOf, preferences, type Permit } from "../shared/network";
+import type { Bridge } from "./bridge";
 
-export function useNetworkHosts(bridge: Bridge) {
+function useNetworkHosts(bridge: Bridge) {
   const hosts = useHosts();
   useEffect(
     () => bridge.hosts(hosts.filter((h) => h.status === "online").map((h) => h.serverId)),
@@ -24,12 +19,23 @@ export function useNetworkHosts(bridge: Bridge) {
   );
   return hosts;
 }
+export function HostDiscovery({ bridge }: { bridge: Bridge }) {
+  useNetworkHosts(bridge);
+  return null;
+}
+export function MultiHostScreen(props: PluginScreenProps & { bridge: Bridge }) {
+  const hosts = useNetworkHosts(props.bridge);
+  return <NetworkScreen {...props} hosts={hosts} />;
+}
 export function NetworkScreen({
   theme,
   bridge,
-  client,
-}: { bridge: Bridge; client: PluginClientContext } & PluginScreenProps) {
-  const hosts = useNetworkHosts(bridge);
+  host,
+  hosts,
+}: PluginScreenProps & {
+  bridge: Bridge;
+  hosts?: readonly { serverId: string; label: string }[];
+}) {
   const [state, setState] = useState(bridge.read);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
@@ -39,13 +45,12 @@ export function NetworkScreen({
     update();
     return stop;
   }, [bridge]);
-  const label = (id: string) => hosts.find((h) => h.serverId === id)?.label ?? id;
+  const label = (id: string) =>
+    hosts?.find((h) => h.serverId === id)?.label ?? (host.id === id ? host.label : id);
   const identity = (id: string) => (label(id) === id ? id : label(id) + " (" + id + ")");
-  const rpc: HostRpc = client.rpc;
   async function answer(permit: Permit, source: string, allow: boolean) {
     try {
-      if (!(await rpc(decide, { permit, allow }, { serverId: source })))
-        throw new Error("请求已处理或过期");
+      if (!(await bridge.answer(permit, source, allow))) throw new Error("请求已处理或过期");
       setError("");
       await bridge.refresh();
     } catch (e) {
@@ -55,6 +60,11 @@ export function NetworkScreen({
   const color = theme.colors.foreground;
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
+      {!bridge.canTarget && (
+        <Text style={{ color: theme.colors.foregroundMuted }}>
+          当前客户端仅显示所选主机。跨主机中转需要支持指定目标的客户端。
+        </Text>
+      )}
       <SettingsInput label="筛选标签或对象" onChangeText={setFilter} />
       {Boolean(error || state.error) && (
         <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>

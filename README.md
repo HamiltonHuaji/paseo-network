@@ -4,11 +4,13 @@
 
 ## 安装
 
-使用支持按主机调用插件 RPC 的 Paseo 客户端（HamiltonHuaji/paseo fork v0.18.1005 起）。在每台参与的 daemon 启用插件，然后安装同一仓库。
+在每台参与的 daemon 上打开 **Settings → Plugins → Enable plugins**，然后安装同一仓库。
 
 ```sh
 paseo plugin install git:HamiltonHuaji/paseo-network
 ```
+
+支持按主机调用插件 RPC 的客户端（HamiltonHuaji/paseo fork v0.18.1005 起）可以中转，参加中转的 daemon 可以运行 v0.18.1004。旧客户端跟随主机选择器，只显示所选主机并使用本机 RPC；本机内容、设置和已有缓存可照常使用，远端请求在有效期内等待支持中转的客户端。
 
 在 App 中连接这些主机，从侧栏打开 **Paseo Network** 查看主机、对象和待批准的凭证传输。在每台主机的插件设置中可以编辑主机标签和凭证免确认的目标主机 ID。显示名称可以更改，handle 使用稳定的 server ID。可以在页面或 agent 的 `network_list` 结果中复制它。
 

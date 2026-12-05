@@ -7,6 +7,7 @@ import {
   begin,
   catalog,
   chunk,
+  decide,
   finish,
   endTransfer,
   ownerOf,
@@ -14,6 +15,7 @@ import {
   replica,
   writeBody,
   type Metadata,
+  type Permit,
 } from "../shared/network";
 
 type View = z.output<typeof catalog.output>;
@@ -163,7 +165,7 @@ export async function reconcile(
   if (failures.length) throw new Error([...new Set(failures)].join("\n"));
 }
 
-export function startBridge(client: PluginClientContext) {
+export function startBridge(client: PluginClientContext, canTarget: boolean) {
   const rpc: HostRpc = client.rpc;
   const advertised = new Map<string, string>();
   let targets: readonly string[] = [],
@@ -181,6 +183,13 @@ export function startBridge(client: PluginClientContext) {
     try {
       // An agent can request an explicitly addressed host before any plugin surface mounts.
       const own = await rpc(catalog, {});
+      if (stopped) return;
+      if (!canTarget) {
+        latest = [own];
+        failure = "";
+        announce();
+        return;
+      }
       const ids = [
         ...new Set([own.self, ...targets, ...own.requests.flatMap((r) => ownerOf(r.handle) ?? [])]),
       ];
@@ -206,11 +215,26 @@ export function startBridge(client: PluginClientContext) {
       busy = false;
     }
   }
-  void Promise.resolve().then(tick);
-  const timer = setInterval(() => void tick(), 4000);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  function startPolling() {
+    if (timer !== undefined || stopped) return;
+    timer = setInterval(() => void tick(), 4000);
+    void tick();
+  }
+  function stopPolling() {
+    clearInterval(timer);
+    timer = undefined;
+  }
+  if (canTarget) startPolling();
   return {
+    canTarget,
+    answer(permit: Permit, source: string, allow: boolean) {
+      if (canTarget) return rpc(decide, { permit, allow }, { serverId: source });
+      if (latest[0]?.self !== source || stopped) throw new Error("当前主机已切换");
+      return rpc(decide, { permit, allow });
+    },
     hosts(ids: readonly string[]) {
-      if (ids.join(" ") !== targets.join(" ")) {
+      if (canTarget && ids.join(" ") !== targets.join(" ")) {
         targets = ids;
         void tick();
       }
@@ -219,13 +243,15 @@ export function startBridge(client: PluginClientContext) {
     refresh: tick,
     subscribe(f: () => void) {
       listeners.add(f);
+      if (!canTarget) startPolling();
       return () => {
         listeners.delete(f);
+        if (!canTarget && !listeners.size) stopPolling();
       };
     },
     close() {
       stopped = true;
-      clearInterval(timer);
+      stopPolling();
       listeners.clear();
     },
   };
