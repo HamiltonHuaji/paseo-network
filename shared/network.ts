@@ -1,27 +1,30 @@
 import { z } from "zod";
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
-export function ownerOf(uri: string): string | null {
-  const match = /^paseo-network:(?:\/\/([a-zA-Z0-9_.-]+)\/)?([^\s/?#]+)$/.exec(uri);
-  if (!match || match[2].length > 1024 || match[2] === "." || match[2] === "..")
-    throw new Error("Expected paseo-network:key or paseo-network://serverId/key");
-  return match[1] ?? null;
+
+function parseResourceUri(uri: string) {
+  // A leading // selects the authority form, even when the authority is malformed.
+  const match = /^paseo-network:(?:\/\/([a-zA-Z0-9_.-]+)\/|(?!\/\/))([^\s?#]+)$/.exec(uri);
+  if (!match) return null;
+  const [, owner, key] = match;
+  if (key.length > 1024 || key === "." || key === "..") return null;
+  return { owner: owner || null, key };
 }
-export const uriSchema = z.string().refine((value) => {
-  try {
-    ownerOf(value);
-    return true;
-  } catch {
-    return false;
-  }
-});
+function resourceOf(uri: string) {
+  const resource = parseResourceUri(uri);
+  if (!resource) throw new Error("Expected paseo-network:key or paseo-network://serverId/key");
+  return resource;
+}
+export function ownerOf(uri: string): string | null {
+  return resourceOf(uri).owner;
+}
+export const uriSchema = z.string().refine((uri) => parseResourceUri(uri) !== null);
 // localhost is resolved only on the publishing/reading daemon, never on the wire.
 export function withAuthority(uri: string, from: string, to: string) {
-  return ownerOf(uri) === from
-    ? `paseo-network://${to}/${uri.slice(uri.lastIndexOf("/") + 1)}`
-    : uri;
+  const resource = resourceOf(uri);
+  return resource.owner === from ? `paseo-network://${to}/${resource.key}` : uri;
 }
 const peerUri = uriSchema.refine(
-  (uri) => ownerOf(uri) !== "localhost",
+  (uri) => parseResourceUri(uri)?.owner !== "localhost",
   "Expected a routable resource URI",
 );
 export const resourceSource = z.union([

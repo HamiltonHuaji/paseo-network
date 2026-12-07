@@ -22,6 +22,8 @@ paseo plugin install git:HamiltonHuaji/paseo-network
 | `paseo-network://srv_A/notes`     | 由 `srv_A` 持有。其他主机按需读取，在本地缓存普通内容。发布时开启 `writable` 后，远端可以提交带预期版本的更新。 |
 | `paseo-network:notes`             | 参与主机各自保存完整副本，可以离线读写。App 发现在线主机后自动同步最新版本，包括删除记录。                      |
 
+key 可以包含 `/`。例如 `paseo-network://localhost/runs/42/progress` 对外显示为 `paseo-network://srv_A/runs/42/progress`。主机名后的第一个 `/` 分隔主机和 key，其余斜线原样保留。共享形式写作 `paseo-network:runs/42/progress`；协议名前缀后的 `//` 保留给主机形式。
+
 共享对象以版本排序合并。每次写入取本机时间和该对象已知版本时钟加一的较大值，时钟相同时按写入方 server ID 排序。并发编辑只保留胜出的整份内容。释放临时主机前，在另一台主机上确认已经出现同一版本。标签可以重叠，用于发现和筛选；共享 handle 会复制到 App 发现的所有在线插件主机。
 
 ## 发布
