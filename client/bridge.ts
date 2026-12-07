@@ -36,14 +36,14 @@ export async function reconcile(
   const shared = new Map<string, { source: View; meta: Metadata }>();
   for (const source of hosts)
     for (const meta of source.objects) {
-      if (ownerOf(meta.handle) || meta.credential) continue;
-      const old = shared.get(meta.handle);
-      if (!old || old.meta.version < meta.version) shared.set(meta.handle, { source, meta });
+      if (ownerOf(meta.uri) || meta.credential) continue;
+      const old = shared.get(meta.uri);
+      if (!old || old.meta.version < meta.version) shared.set(meta.uri, { source, meta });
     }
   async function copy(source: View, dest: View, meta: Metadata, id: string) {
     const from = { serverId: source.self },
       to = { serverId: dest.self };
-    const permit = { id, handle: meta.handle, version: meta.version, destination: dest.self };
+    const permit = { id, uri: meta.uri, version: meta.version, destination: dest.self };
     const access = await rpc(begin, permit, from);
     if (access.state === "pending") return;
     if (access.state === "denied") throw new Error("Credential transfer denied");
@@ -65,16 +65,14 @@ export async function reconcile(
   for (const dest of hosts) {
     if (!alive()) return;
     const to = { serverId: dest.self };
-    const local = new Map(dest.objects.map((m) => [m.handle, m]));
+    const local = new Map(dest.objects.map((m) => [m.uri, m]));
     for (const req of dest.requests) {
-      const authority = ownerOf(req.handle);
+      const authority = ownerOf(req.uri);
       let source = authority ? byId.get(authority) : undefined;
       if (!source && req.op === "get") {
         let best = "";
         for (const peer of hosts) {
-          const copy = peer.objects.find(
-            (m) => m.handle === req.handle && !m.credential && !m.deleted,
-          );
+          const copy = peer.objects.find((m) => m.uri === req.uri && !m.credential && !m.deleted);
           if (copy && copy.version > best) {
             best = copy.version;
             source = peer;
@@ -83,7 +81,7 @@ export async function reconcile(
       }
       if (!source) continue;
       try {
-        const item = source.objects.find((m) => m.handle === req.handle && !m.deleted);
+        const item = source.objects.find((m) => m.uri === req.uri && !m.deleted);
         if (!item) throw new Error("Object unavailable on authority");
         if (req.op === "put") {
           if (!req.upload || !req.expected) throw new Error("Missing update metadata");
@@ -91,7 +89,7 @@ export async function reconcile(
           const input = {
             id: req.id,
             expected: req.expected,
-            handle: req.handle,
+            uri: req.uri,
             upload: req.upload,
           };
           let receipt = await rpc(applyWrite, input, from);
@@ -110,7 +108,7 @@ export async function reconcile(
           }
           if (!receipt.done) throw new Error("Owner has not committed the update");
           await rpc(finish, { id: req.id, version: receipt.version }, to);
-        } else if (!item.credential && item.version === local.get(req.handle)?.version) {
+        } else if (!item.credential && item.version === local.get(req.uri)?.version) {
           try {
             await rpc(finish, { id: req.id, version: item.version, servedBy: source.self }, to);
           } catch {
@@ -137,9 +135,7 @@ export async function reconcile(
         const peer = {
           self: source.self,
           tags: source.tags,
-          objects: source.objects.filter(
-            (m) => !ownerOf(m.handle) || ownerOf(m.handle) === source.self,
-          ),
+          objects: source.objects.filter((m) => !ownerOf(m.uri) || ownerOf(m.uri) === source.self),
         };
         const key = JSON.stringify([source.self, dest.self]);
         const stamp = JSON.stringify([dest.instance, peer]);
@@ -153,12 +149,12 @@ export async function reconcile(
     }
     for (const { source, meta } of shared.values()) {
       if (!alive()) return;
-      if ((local.get(meta.handle)?.version ?? "") >= meta.version) continue;
+      if ((local.get(meta.uri)?.version ?? "") >= meta.version) continue;
       try {
-        const id = await rpc(replica, { handle: meta.handle, version: meta.version }, to);
+        const id = await rpc(replica, { uri: meta.uri, version: meta.version }, to);
         if (id) await copy(source, dest, meta, id);
       } catch (e) {
-        failures.push(meta.handle + ": " + String(e));
+        failures.push(meta.uri + ": " + String(e));
       }
     }
   }
@@ -191,7 +187,7 @@ export function startBridge(client: PluginClientContext, canTarget: boolean) {
         return;
       }
       const ids = [
-        ...new Set([own.self, ...targets, ...own.requests.flatMap((r) => ownerOf(r.handle) ?? [])]),
+        ...new Set([own.self, ...targets, ...own.requests.flatMap((r) => ownerOf(r.uri) ?? [])]),
       ];
       const rows = await Promise.allSettled(
         ids.map(async (serverId) => {

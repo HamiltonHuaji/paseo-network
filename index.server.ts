@@ -15,10 +15,12 @@ import {
   decide,
   endTransfer,
   finish,
-  handleSchema,
+  uriSchema,
   ownerOf,
   preferences,
   publication,
+  resourceSource,
+  mimeType,
   receive,
   replica,
   writeBody,
@@ -29,7 +31,7 @@ export default function contribute(server: PluginServerContext) {
   const home = raw === "~" ? homedir() : raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
   const self =
     process.env.PASEO_SERVER_ID?.trim() || readFileSync(join(home, "server-id"), "utf8").trim();
-  const store = new Store(join(home, "plugin-data", "paseo-network"), self);
+  const store = new Store(join(home, "plugin-data", "paseo-network", "v2"), self);
   const settings = server.registerSettings(preferences);
   async function config() {
     const state = await settings.read();
@@ -42,7 +44,7 @@ export default function contribute(server: PluginServerContext) {
     self,
     instance,
     tags: (await config()).tags,
-    objects: store.list(),
+    objects: store.list(true),
     requests: exchange.requests(),
     approvals: exchange.approvals(),
   }));
@@ -53,7 +55,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(receive, (input) =>
     exchange.receive(input.id, input.meta, input.hash, input.offset, input.bytes, input.servedBy),
   );
-  server.handle(replica, ({ handle, version }) => exchange.startReplica(handle, version));
+  server.handle(replica, ({ uri, version }) => exchange.startReplica(uri, version));
   server.handle(finish, ({ id, error, version, servedBy }) =>
     exchange.finish(id, error, version, servedBy),
   );
@@ -64,10 +66,10 @@ export default function contribute(server: PluginServerContext) {
     defineAgentTool({
       name: "network_put",
       description:
-        "Publish text or register a file at an existing path. Use network_list to get this server ID. Shared handles replicate automatically. Set credential on host-bound secrets, or writable on host-bound content to allow remote edits.",
+        "Publish a resource at paseo-network://localhost/key or a replicated paseo-network:key. source is literal UTF-8 text (up to 1 MiB) or {uri} for a local file: or inline data: URI. Set credential on host-bound secrets, or writable on host-bound content to allow remote edits.",
       input: publication,
-      async execute(input, { agent }) {
-        return result(store.put(input, agent.cwd));
+      async execute(input) {
+        return result(await store.put(input));
       },
     }),
     defineAgentTool({
@@ -75,16 +77,17 @@ export default function contribute(server: PluginServerContext) {
       description:
         "Submit text or a local file to a writable object at its owner's observed version. Poll network_result with the returned request ID.",
       input: z.object({
-        handle: handleSchema,
+        uri: uriSchema,
         expected: z.string(),
-        text: z.string().optional(),
-        path: z.string().optional(),
+        source: resourceSource,
+        mimeType: mimeType.optional(),
       }),
-      async execute({ handle, expected, text, path }, { agent }) {
-        if (!ownerOf(handle) || ownerOf(handle) === self)
+      async execute({ uri, expected, source, mimeType }, { agent }) {
+        const owner = ownerOf(uri);
+        if (!owner || owner === "localhost" || owner === self)
           throw new Error("Use network_put for local objects");
         return result(
-          exchange.queue(agent.id, handle, "put", expected, describeContent(text, path, agent.cwd)),
+          exchange.queue(agent.id, uri, "put", expected, await describeContent(source, mimeType)),
         );
       },
     }),
@@ -109,11 +112,12 @@ export default function contribute(server: PluginServerContext) {
       name: "network_get",
       description:
         "Read a local or shared object, or request a host-bound version through the App. If its owner is offline, an ordinary cached copy can answer; servedBy identifies the source. Set cached to read an already downloaded version offline. Poll network_result for a remote request.",
-      input: z.object({ handle: handleSchema, cached: z.boolean().default(false) }),
-      async execute({ handle, cached }, { agent }) {
-        const owner = ownerOf(handle);
-        if (!owner || owner === self || cached) return result(store.read(handle));
-        return result(exchange.queue(agent.id, handle, "get"));
+      input: z.object({ uri: uriSchema, cached: z.boolean().default(false) }),
+      async execute({ uri, cached }, { agent }) {
+        const owner = ownerOf(uri);
+        if (!owner || owner === "localhost" || owner === self || cached)
+          return result(store.read(uri));
+        return result(exchange.queue(agent.id, uri, "get"));
       },
     }),
     defineAgentTool({
@@ -129,10 +133,10 @@ export default function contribute(server: PluginServerContext) {
       name: "network_delete",
       description:
         "Publish a deletion at the observed version on an authoritative host or shared replica.",
-      input: z.object({ handle: handleSchema, version: z.string() }),
-      async execute({ handle, version }) {
-        store.remove(handle, version);
-        return result({ deleted: handle });
+      input: z.object({ uri: uriSchema, version: z.string() }),
+      async execute({ uri, version }) {
+        store.remove(uri, version);
+        return result({ deleted: uri });
       },
     }),
   ];

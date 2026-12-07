@@ -81,7 +81,7 @@ export function NetworkScreen({
             <SettingsCard key={p.id + p.version}>
               <SettingsRow label="凭证传输请求" hint={p.version}>
                 <Text selectable style={{ color }}>
-                  {p.handle} → {identity(p.destination)}
+                  {p.uri} → {identity(p.destination)}
                 </Text>
               </SettingsRow>
               <SettingsAction
@@ -100,19 +100,19 @@ export function NetworkScreen({
             .filter(
               (m) =>
                 !m.deleted &&
-                [m.handle, ...host.tags, ...m.tags].some((x) =>
+                [m.uri, ...host.tags, ...m.tags].some((x) =>
                   x.toLowerCase().includes(filter.toLowerCase()),
                 ),
             )
             .map((m) => (
-              <View key={m.handle}>
+              <View key={m.uri}>
                 <Text selectable style={{ color }}>
-                  {m.handle}
+                  {m.uri}
                 </Text>
                 <Text selectable style={{ color: theme.colors.foregroundMuted }}>
                   {[
                     m.credential ? "凭证" : null,
-                    ownerOf(m.handle) && ownerOf(m.handle) !== host.self ? "缓存" : null,
+                    ownerOf(m.uri) && ownerOf(m.uri) !== host.self ? "缓存" : null,
                     ...m.tags,
                     m.size + " B",
                     m.version,

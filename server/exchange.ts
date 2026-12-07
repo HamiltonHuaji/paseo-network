@@ -9,7 +9,7 @@ import {
   type Request,
   type Upload,
 } from "../shared/network";
-import { describeContent, readChunk, type Store } from "./store";
+import { describeContent, readChunk, resourceValue, type Store } from "./store";
 
 interface Incoming {
   meta: Metadata;
@@ -23,7 +23,7 @@ interface Job {
   request: Request;
   agent?: string;
   expires: number;
-  content?: ReturnType<typeof describeContent>;
+  content?: Awaited<ReturnType<typeof describeContent>>;
   write?: { expected: string; meta: Metadata; hash: string };
   incoming?: Incoming;
   result?: { value?: unknown; error?: string };
@@ -51,7 +51,7 @@ export class Exchange {
         (p) =>
           p.state === "pending" &&
           p.expires > Date.now() &&
-          this.store.version(p.permit.handle) === p.permit.version,
+          this.store.version(p.permit.uri) === p.permit.version,
       )
       .map((p) => p.permit);
   }
@@ -69,15 +69,15 @@ export class Exchange {
   }
   queue(
     agent: string,
-    handle: string,
+    uri: string,
     op: "get" | "put",
     expected?: string,
-    content?: ReturnType<typeof describeContent>,
+    content?: Awaited<ReturnType<typeof describeContent>>,
   ) {
     const upload = content
-      ? { hash: content.hash, file: content.file, size: content.size }
+      ? { hash: content.hash, mimeType: content.mimeType, size: content.size }
       : undefined;
-    const request = { id: randomUUID(), handle, op, expected, upload };
+    const request = { id: randomUUID(), uri, op, expected, upload };
     this.jobs.set(request.id, { request, agent, content, expires: Date.now() + lifetime });
     return { requestId: request.id, status: "pending" };
   }
@@ -94,10 +94,10 @@ export class Exchange {
     check(job?.content, "Unknown write");
     return readChunk(job.content, job.content.size, offset);
   }
-  acceptWrite(input: { id: string; handle: string; expected: string; upload: Upload }) {
-    const { id, handle, expected, upload } = input;
-    const entry = this.store.load(handle);
-    check(ownerOf(handle) === this.store.self && entry, "Object unavailable on authority");
+  acceptWrite(input: { id: string; uri: string; expected: string; upload: Upload }) {
+    const { id, uri, expected, upload } = input;
+    const entry = this.store.load(uri);
+    check(ownerOf(uri) === this.store.self && entry, "Object unavailable on authority");
     const receipt = entry.receipts?.find((r) => r.id === id && r.until > Date.now());
     if (receipt) return { done: true as const, version: receipt.version };
     check(
@@ -110,7 +110,7 @@ export class Exchange {
       check(
         existing.write?.expected === expected &&
           existing.write.hash === upload.hash &&
-          existing.request.handle === handle,
+          existing.request.uri === uri,
         "Request mismatch",
       );
       return {
@@ -122,11 +122,11 @@ export class Exchange {
     const meta = {
       ...entry.meta,
       size: upload.size,
-      file: upload.file,
-      version: this.store.next(handle),
+      mimeType: upload.mimeType,
+      version: this.store.next(uri),
     };
     this.jobs.set(id, {
-      request: { id, op: "get", handle },
+      request: { id, op: "get", uri },
       write: { expected, meta, hash: upload.hash },
       expires: Date.now() + lifetime,
     });
@@ -138,39 +138,39 @@ export class Exchange {
     this.discard(j);
     if (error) j.result = { error };
     else if (j.request.op === "put" && version)
-      j.result = { value: { handle: j.request.handle, version } };
+      j.result = { value: { uri: j.request.uri, version } };
     else {
-      const cached = this.store.load(j.request.handle);
+      const cached = this.store.load(j.request.uri);
       check(
         cached && !cached.meta.credential && cached.meta.version === version,
         "Cache version mismatch",
       );
-      j.result = { value: { ...this.store.read(j.request.handle), servedBy } };
+      j.result = { value: { ...this.store.read(j.request.uri), servedBy } };
     }
     return true;
   }
-  startReplica(handle: string, version: string) {
-    check(!ownerOf(handle), "Only shared objects replicate");
-    if ((this.store.load(handle)?.meta.version ?? "") >= version) return null;
+  startReplica(uri: string, version: string) {
+    check(!ownerOf(uri), "Only shared objects replicate");
+    if ((this.store.load(uri)?.meta.version ?? "") >= version) return null;
     const existing = [...this.jobs.values()].find(
-      (j) => !j.agent && !j.write && j.request.handle === handle && j.request.expected === version,
+      (j) => !j.agent && !j.write && j.request.uri === uri && j.request.expected === version,
     );
     if (existing) return existing.request.id;
-    const request = { id: randomUUID(), handle, op: "get" as const, expected: version };
+    const request = { id: randomUUID(), uri, op: "get" as const, expected: version };
     this.jobs.set(request.id, { request, expires: Date.now() + lifetime });
     return request.id;
   }
   private entry(permit: Permit) {
-    const entry = this.store.load(permit.handle);
+    const entry = this.store.load(permit.uri);
     check(entry && entry.meta.version === permit.version, "Object version changed");
     check(
-      !entry.meta.credential || ownerOf(permit.handle) === this.store.self,
+      !entry.meta.credential || ownerOf(permit.uri) === this.store.self,
       "Ask the authoritative host",
     );
     return entry;
   }
   private key(p: Permit) {
-    return JSON.stringify([p.id, p.destination, p.handle, p.version]);
+    return JSON.stringify([p.id, p.destination, p.uri, p.version]);
   }
   decide(permit: Permit, allow: boolean) {
     const p = this.permits.get(this.key(permit));
@@ -235,17 +235,14 @@ export class Exchange {
   ) {
     const job = this.jobs.get(id);
     if (!job) {
-      const saved = this.store.load(meta.handle);
+      const saved = this.store.load(meta.uri);
       if (saved?.receipts?.some((r) => r.id === id && r.version === meta.version)) return meta.size;
       // Two clients may finish the same replica after the first removed its job.
-      if (!ownerOf(meta.handle) && saved && saved.meta.version >= meta.version) return meta.size;
+      if (!ownerOf(meta.uri) && saved && saved.meta.version >= meta.version) return meta.size;
     }
-    check(
-      job && job.request.op === "get" && job.request.handle === meta.handle,
-      "Unexpected transfer",
-    );
+    check(job && job.request.op === "get" && job.request.uri === meta.uri, "Unexpected transfer");
     if (job.result) return meta.size;
-    const owner = ownerOf(meta.handle);
+    const owner = ownerOf(meta.uri);
     if (job.write) {
       check(
         owner === this.store.self &&
@@ -254,7 +251,7 @@ export class Exchange {
         "Invalid update",
       );
       meta = job.write.meta;
-      check(this.store.load(meta.handle)?.meta.version === job.write.expected, "Version conflict");
+      check(this.store.load(meta.uri)?.meta.version === job.write.expected, "Version conflict");
     } else check(owner !== this.store.self, "Cannot replace an authoritative object");
     check(
       job.agent ||
@@ -283,7 +280,7 @@ export class Exchange {
     }
     if (
       meta.credential !== incoming.meta.credential ||
-      meta.file !== incoming.meta.file ||
+      meta.mimeType !== incoming.meta.mimeType ||
       meta.size !== incoming.meta.size
     )
       throw new Error("Metadata changed during transfer");
@@ -305,18 +302,16 @@ export class Exchange {
     if (incoming.bytes === meta.size) {
       if (incoming.digest.digest("hex") !== hash) {
         this.discard(job);
-        throw new Error("Content changed since publication; republish the file");
+        throw new Error("Content changed during transfer; request the current version");
       }
       try {
         if (meta.credential) {
           const data = Buffer.concat(incoming.chunks!);
           job.result = {
-            value: meta.file
-              ? { meta, base64: data.toString("base64") }
-              : { meta, text: data.toString("utf8") },
+            value: { meta, ...resourceValue(meta, data) },
           };
         } else {
-          const existing = this.store.load(meta.handle);
+          const existing = this.store.load(meta.uri);
           if (
             !existing ||
             existing.meta.version < meta.version ||
@@ -326,7 +321,7 @@ export class Exchange {
           if (job.agent)
             job.result = meta.deleted
               ? { error: "Object was deleted" }
-              : { value: { ...this.store.read(meta.handle), servedBy } };
+              : { value: { ...this.store.read(meta.uri), servedBy } };
         }
       } finally {
         this.discard(job);
